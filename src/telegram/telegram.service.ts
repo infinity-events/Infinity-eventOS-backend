@@ -76,7 +76,8 @@ export class TelegramService {
     const message = update?.message;
     if (!message?.chat?.id) return;
     const text = String(message.text || '').trim();
-    const [command, argument] = text.split(/\s+/, 2);
+    const [rawCommand, argument] = text.split(/\s+/, 2);
+    const command = rawCommand?.split('@')[0].toLowerCase();
     const chatId = String(message.chat.id);
     if (command === '/start' || command === '/help') {
       await this.sendMessage(chatId, '<b>Infinity Warehouse Bot</b>\nGestisci il magazzino Infinity EventOS in una Mini App sicura.\n\nUsa /link CODICE per collegare il tuo account, poi apri il magazzino.', this.mainKeyboard());
