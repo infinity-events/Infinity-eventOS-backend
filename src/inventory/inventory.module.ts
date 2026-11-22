@@ -1,15 +1,17 @@
-import { Module } from '@nestjs/common';
+import { forwardRef, Module } from '@nestjs/common';
 
 import { InventoryController } from './inventory.controller';
 import { InventoryService } from './inventory.service';
 
 import { PrismaModule } from '../prisma/prisma.module';
 import { AuthModule } from '../auth/auth.module';
+import { TelegramModule } from '../telegram/telegram.module';
 
 @Module({
   imports: [
     PrismaModule,
     AuthModule,
+    forwardRef(() => TelegramModule),
   ],
   controllers: [
     InventoryController,

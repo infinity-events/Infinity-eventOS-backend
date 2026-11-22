@@ -72,6 +72,20 @@ export class TelegramService {
     return { delivered: true };
   }
 
+  async notifyAdmins(text: string) {
+    const accounts = await this.prisma.telegramAccount.findMany({
+      where: { user: { role: 'ADMIN' } },
+      select: { telegramUserId: true },
+    });
+    const results = await Promise.allSettled(
+      accounts.map((account) => this.sendMessage(account.telegramUserId, text)),
+    );
+    return {
+      delivered: results.filter((result) => result.status === 'fulfilled').length,
+      attempted: accounts.length,
+    };
+  }
+
   async handleUpdate(update: any) {
     const message = update?.message;
     if (!message?.chat?.id) return;

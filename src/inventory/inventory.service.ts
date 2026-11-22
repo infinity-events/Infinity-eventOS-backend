@@ -3,6 +3,7 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
+import { Inject, forwardRef } from '@nestjs/common';
 
 import {
   InventoryAssetStatus,
@@ -11,11 +12,14 @@ import {
 } from '@prisma/client';
 
 import { PrismaService } from '../prisma/prisma.service';
+import { TelegramService } from '../telegram/telegram.service';
 
 @Injectable()
 export class InventoryService {
   constructor(
     private prisma: PrismaService,
+    @Inject(forwardRef(() => TelegramService))
+    private telegram: TelegramService,
   ) {}
 
   // ============================================================
@@ -247,7 +251,7 @@ export class InventoryService {
       );
     }
 
-    return this.prisma.$transaction(
+    const rental = await this.prisma.$transaction(
       async tx => {
         const rental =
           await tx.rental.create({
@@ -315,6 +319,12 @@ export class InventoryService {
         });
       },
     );
+
+    await this.telegram.notifyAdmins(
+      '🔔 <b>Nuovo noleggio registrato</b>\nApri Infinity Warehouse per visualizzare i dettagli.',
+    );
+
+    return rental;
   }
 
   async returnAsset(
@@ -365,7 +375,7 @@ export class InventoryService {
       );
     }
 
-    return this.prisma.$transaction(
+    const returnedAsset = await this.prisma.$transaction(
       async tx => {
         await tx.rentalItem.update({
           where: {
@@ -426,6 +436,12 @@ export class InventoryService {
         });
       },
     );
+
+    await this.telegram.notifyAdmins(
+      '✅ <b>Asset restituito</b>\nApri Infinity Warehouse per visualizzare i dettagli.',
+    );
+
+    return returnedAsset;
   }
 
   // ============================================================
