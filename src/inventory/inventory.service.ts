@@ -320,9 +320,18 @@ export class InventoryService {
       },
     );
 
-    await this.telegram.notifyAdmins(
-      '🔔 <b>Nuovo noleggio registrato</b>\nApri Infinity Warehouse per visualizzare i dettagli.',
-    );
+    const rentedAssetCodes = rental?.items.map((item) => item.asset.assetCode).join(', ') || '—';
+    const rentalNotification = [
+      '🔔 <b>Nuovo noleggio registrato</b>',
+      `<b>Cliente:</b> ${this.telegram.escapeHtml(data.customerName)}`,
+      data.customerCompany ? `<b>Azienda:</b> ${this.telegram.escapeHtml(data.customerCompany)}` : null,
+      data.customerEmail ? `<b>Email:</b> ${this.telegram.escapeHtml(data.customerEmail)}` : null,
+      data.customerPhone ? `<b>Telefono:</b> ${this.telegram.escapeHtml(data.customerPhone)}` : null,
+      `<b>Asset:</b> ${this.telegram.escapeHtml(rentedAssetCodes)}`,
+      data.expectedReturnAt ? `<b>Restituzione prevista:</b> ${this.telegram.escapeHtml(data.expectedReturnAt)}` : '<b>Restituzione prevista:</b> non indicata',
+      data.notes ? `<b>Note:</b> ${this.telegram.escapeHtml(data.notes)}` : null,
+    ].filter(Boolean).join('\n');
+    await this.telegram.notifyAdmins(rentalNotification);
 
     return rental;
   }

@@ -62,7 +62,7 @@ export class TelegramService {
   }
 
   async sendMessage(chatId: string, text: string, replyMarkup?: Record<string, unknown>) {
-    return this.telegramApi('sendMessage', { chat_id: chatId, text, parse_mode: 'HTML', ...(replyMarkup && { reply_markup: replyMarkup }) });
+    return this.telegramApi('sendMessage', { chat_id: chatId, text, parse_mode: 'HTML', disable_notification: false, ...(replyMarkup && { reply_markup: replyMarkup }) });
   }
 
   async notifyLinkedUser(userId: string, text: string) {
@@ -84,6 +84,10 @@ export class TelegramService {
       delivered: results.filter((result) => result.status === 'fulfilled').length,
       attempted: accounts.length,
     };
+  }
+
+  escapeHtml(value: string | undefined | null) {
+    return String(value ?? '—').replace(/[&<>"']/g, (character) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#039;' }[character] || character));
   }
 
   async handleUpdate(update: any) {
