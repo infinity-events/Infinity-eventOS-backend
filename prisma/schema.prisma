@@ -222,6 +222,33 @@ model User {
   inventoryRentals Rental[] @relation("InventoryRentalOperator")
 
   inventoryMovements InventoryMovement[] @relation("InventoryMovementOperator")
+
+  telegramAccount TelegramAccount?
+  telegramLinkTokens TelegramLinkToken[]
+}
+
+model TelegramAccount {
+  id String @id @default(cuid())
+  telegramUserId String @unique
+  username String?
+  firstName String?
+  lastName String?
+  linkedAt DateTime @default(now())
+  lastSeenAt DateTime @default(now())
+  userId String @unique
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+model TelegramLinkToken {
+  id String @id @default(cuid())
+  tokenHash String @unique
+  expiresAt DateTime
+  usedAt DateTime?
+  createdAt DateTime @default(now())
+  userId String
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, expiresAt])
 }
 
 model EntranceLog {

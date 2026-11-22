@@ -96,3 +96,23 @@ Nest is an MIT-licensed open source project. It can grow thanks to the sponsors 
 ## License
 
 Nest is [MIT licensed](https://github.com/nestjs/nest/blob/master/LICENSE).
+## Telegram Infinity Warehouse
+
+The warehouse bot is implemented in `src/telegram` and reuses the existing Inventory service and Prisma models. The bot token is never stored in the repository. The token previously shared in chat is compromised: revoke it with `@BotFather`, create a new token, and set it only as `TELEGRAM_BOT_TOKEN` in the runtime environment.
+
+Required configuration:
+
+- `TELEGRAM_BOT_TOKEN`: regenerated token from BotFather.
+- `TELEGRAM_WEBHOOK_URL`: public HTTPS URL ending in `/telegram/webhook`.
+- `TELEGRAM_WEBHOOK_SECRET`: long random value used by Telegram's secret header.
+- `TELEGRAM_MINI_APP_URL`: public HTTPS dashboard URL for the `/telegram/warehouse` SPA route.
+
+Deployment sequence:
+
+1. Apply migrations with `npx prisma migrate deploy` and deploy the backend and dashboard over HTTPS.
+2. Set the four variables above in the backend host and `VITE_API_URL` in the dashboard build environment.
+3. As an authenticated `ADMIN`, call `POST /telegram/link-token`; send the returned short-lived token to the bot as `/link TOKEN`.
+4. As an authenticated `ADMIN`, call `POST /telegram/webhook/register` once. Telegram will then deliver updates to the configured webhook.
+5. Open the bot's Mini App button. Telegram `initData` is checked server-side with the bot secret, is freshness-limited, and is matched to the linked Infinity user before warehouse data is returned.
+
+The bot supports `/start`, `/help`, `/link`, an inline Mini App button, secure linked-user notifications through `POST /telegram/notifications`, and warehouse operations through the Mini App. No Telegram account can create a new Infinity user or bypass the existing `ADMIN` role check.

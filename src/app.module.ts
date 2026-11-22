@@ -15,6 +15,7 @@ import { PrismaModule } from './prisma/prisma.module';
 import { StripeModule } from './stripe/stripe.module';
 import { PosModule } from './pos/pos.module';
 import { InventoryModule } from './inventory/inventory.module';
+import { TelegramModule } from './telegram/telegram.module';
 
 
 @Module({
@@ -37,7 +38,8 @@ import { InventoryModule } from './inventory/inventory.module';
     AuthModule,
     StripeModule,
     PosModule,
-    InventoryModule
+    InventoryModule,
+    TelegramModule
   ],
 })
 export class AppModule {}
