@@ -1,5 +1,23 @@
-import { Body, Controller, Get, Param, Post } from '@nestjs/common';
-import { EntranceManualDto, EntranceNfcDto, EntranceQrDto } from './dto/entrance.dto';
+import {
+  Body,
+  Controller,
+  Get,
+  Header,
+  Param,
+  Post,
+  Req,
+  UseGuards,
+} from '@nestjs/common';
+import { Role } from '@prisma/client';
+import { FirebaseAuthGuard } from '../auth/firebase-auth.guard';
+import { Roles } from '../auth/roles.decorator';
+import { RolesGuard } from '../auth/roles.guard';
+import {
+  EntranceManualDto,
+  EntranceNfcDto,
+  EntranceQrDto,
+  SyncEntranceDto,
+} from './dto/entrance.dto';
 import { EntranceService } from './entrance.service';
 
 @Controller('entrance')
@@ -19,6 +37,28 @@ export class EntranceController {
   @Post('manual')
   checkManual(@Body() dto: EntranceManualDto) {
     return this.service.checkManual(dto);
+  }
+
+  @Get('offline/:festivalId')
+  @UseGuards(FirebaseAuthGuard, RolesGuard)
+  @Roles(Role.ADMIN, Role.AZIENDA, Role.OWNER, Role.STAFF, Role.SECURITY)
+  @Header('Cache-Control', 'no-store')
+  offlineSnapshot(
+    @Param('festivalId') festivalId: string,
+    @Req() req: { user: { id: string } },
+  ) {
+    return this.service.offlineSnapshot(festivalId, req.user.id);
+  }
+
+  @Post('offline/:festivalId/sync')
+  @UseGuards(FirebaseAuthGuard, RolesGuard)
+  @Roles(Role.ADMIN, Role.AZIENDA, Role.OWNER, Role.STAFF, Role.SECURITY)
+  syncOfflineEntrance(
+    @Param('festivalId') festivalId: string,
+    @Body() dto: SyncEntranceDto,
+    @Req() req: { user: { id: string } },
+  ) {
+    return this.service.syncOfflineEntrance(festivalId, req.user.id, dto);
   }
 
   @Get('logs/:festivalId')

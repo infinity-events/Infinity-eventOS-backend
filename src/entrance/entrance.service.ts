@@ -1,7 +1,24 @@
-import {Injectable,BadRequestException,NotFoundException,} from '@nestjs/common';
-import {EntranceAction,EntranceMethod,TicketStatus,} from '@prisma/client';
+import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+import { EntranceAction, EntranceMethod, Prisma, TicketStatus } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
-import {EntranceQrDto,EntranceNfcDto,EntranceManualDto,} from './dto/entrance.dto';
+import {
+  EntranceManualDto,
+  EntranceNfcDto,
+  EntranceQrDto,
+  SyncEntranceDto,
+} from './dto/entrance.dto';
+
+const entranceTicketInclude = { user: true, wristband: true } as const;
+type EntranceTicket = Prisma.TicketGetPayload<{
+  include: typeof entranceTicketInclude;
+}>;
+type EntranceMetadata = {
+  gate?: string;
+  device?: string;
+  operationId?: string;
+  operatorId?: string;
+  scannedAt?: Date;
+};
 
 @Injectable()
 export class EntranceService {
@@ -236,136 +253,167 @@ export class EntranceService {
 
 
 
-  private async registerEntrance(
-    ticket:any,
-    method:EntranceMethod,
-    dto:any,
-    wristbandId?:string
-  ){
-
-
-    if(
-      ticket.status === TicketStatus.CANCELLED
-    ){
-
-      throw new BadRequestException(
-        "Biglietto annullato"
-      );
-
-    }
-
-
-
-    const alreadyEntered =
-      await this.prisma.entranceLog.findFirst({
-
-        where:{
-          ticketId:ticket.id,
-          action:EntranceAction.ENTRY
+  async offlineSnapshot(festivalId: string, operatorId: string) {
+    return this.prisma.$transaction(async (tx) => {
+      const festival = await this.ownedFestival(tx, festivalId, operatorId);
+      const downloadedAt = new Date();
+      const tickets = await tx.ticket.findMany({
+        where: { festivalId, paymentStatus: 'PAID', status: { not: TicketStatus.CANCELLED } },
+        orderBy: { id: 'asc' },
+        select: {
+          id: true,
+          festivalId: true,
+          code: true,
+          type: true,
+          status: true,
+          user: { select: { firstName: true, lastName: true, email: true } },
+          wristband: {
+            select: { id: true, festivalId: true, uid: true, code: true, activated: true },
+          },
+          entranceLogs: {
+            where: { action: EntranceAction.ENTRY },
+            orderBy: { createdAt: 'desc' },
+            take: 1,
+            select: { id: true, method: true, action: true, createdAt: true },
+          },
         },
-
-        orderBy:{
-          createdAt:'desc'
-        }
-
       });
 
-
-
-    if(alreadyEntered){
-
-      return {
-
-        valid:true,
-
-        allowed:false,
-
-        alreadyChecked:true,
-
-        reason:"ALREADY_ENTERED",
-
-        log:alreadyEntered,
-
-        ticket
-
-      };
-
-    }
-
-
-
-
-
-    const log =
-      await this.prisma.entranceLog.create({
-
-        data:{
-
-          festivalId:ticket.festivalId,
-
-          ticketId:ticket.id,
-
-          userId:ticket.userId,
-
-
-          wristbandId:
-          wristbandId ??
-          ticket.wristband?.id,
-
-
-          method,
-
-
-          action:EntranceAction.ENTRY,
-
-
-          gate:dto.gate,
-
-
-          device:dto.device
-
-        },
-
-
-        include:{
-
-          ticket:true,
-
-          user:true,
-
-          wristband:true
-
-        }
-
-      });
-
-
-
-
-
-    return {
-
-      valid:true,
-
-      allowed:true,
-
-      alreadyChecked:false,
-
-      reason:"VALID",
-
-      log,
-
-      ticket
-
-    };
-
-
+      return { festival, downloadedAt, tickets };
+    }, { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead });
   }
 
+  async syncOfflineEntrance(festivalId: string, operatorId: string, dto: SyncEntranceDto) {
+    const scannedAt = new Date(dto.scannedAt);
+    if (!Number.isFinite(scannedAt.getTime())) {
+      throw new BadRequestException('Data ingresso non valida');
+    }
 
+    return this.prisma.$transaction(async (tx) => {
+      await this.ownedFestival(tx, festivalId, operatorId);
+      const ticket = await this.lockTicket(tx, dto.ticketId, festivalId);
+      if (!ticket) return { status: 'rejected', reason: 'Biglietto non più disponibile' };
+      const existing = await this.findEntry(tx, ticket.id);
+      if (existing) {
+        return {
+          status: existing.id === dto.operationId ? 'accepted' : 'conflict',
+          logId: existing.id,
+          method: existing.method,
+          scannedAt: existing.createdAt,
+        };
+      }
 
+      if (ticket.status === TicketStatus.CANCELLED || ticket.paymentStatus !== 'PAID') {
+        return { status: 'rejected', reason: 'Biglietto annullato o pagamento non valido' };
+      }
 
+      if (dto.method === EntranceMethod.NFC && (
+        !ticket.wristband?.activated || ticket.wristband.id !== dto.wristbandId ||
+        ticket.wristband.festivalId !== festivalId
+      )) {
+        return { status: 'rejected', reason: 'Braccialetto non più valido per questo biglietto' };
+      }
 
+      const log = await this.createEntry(tx, ticket, dto.method, {
+        operationId: dto.operationId,
+        operatorId,
+        scannedAt: new Date(Math.min(scannedAt.getTime(), Date.now())),
+      });
+      return { status: 'accepted', logId: log.id, method: log.method, scannedAt: log.createdAt };
+    }, { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted });
+  }
+
+  private async ownedFestival(tx: Prisma.TransactionClient, id: string, ownerId: string) {
+    const festival = await tx.festival.findFirst({
+      where: { id, ownerId },
+      select: { id: true, name: true },
+    });
+    if (!festival) throw new NotFoundException('Festival non trovato');
+    return festival;
+  }
+
+  private async registerEntrance(
+    matchedTicket: EntranceTicket,
+    method: EntranceMethod,
+    dto: EntranceMetadata,
+    wristbandId?: string,
+  ) {
+    return this.prisma.$transaction(async (tx) => {
+      const ticket = await this.lockTicket(tx, matchedTicket.id, matchedTicket.festivalId);
+      if (!ticket) throw new NotFoundException('Biglietto non valido');
+      if (ticket.status === TicketStatus.CANCELLED) {
+        throw new BadRequestException('Biglietto annullato');
+      }
+
+      if (wristbandId) {
+        if (ticket.wristband?.id !== wristbandId || ticket.wristband.festivalId !== ticket.festivalId) {
+          throw new BadRequestException('Nessun biglietto associato');
+        }
+        if (!ticket.wristband.activated) {
+          throw new BadRequestException('Braccialetto non attivato');
+        }
+      } else if (ticket.paymentStatus !== 'PAID') {
+        throw new NotFoundException('Biglietto non valido');
+      }
+
+      const existing = await this.findEntry(tx, ticket.id);
+      if (existing) {
+        const retry = existing.id === dto.operationId;
+        return {
+          valid: true,
+          allowed: retry,
+          alreadyChecked: !retry,
+          reason: retry ? 'VALID' : 'ALREADY_ENTERED',
+          log: existing,
+          ticket,
+        };
+      }
+
+      const log = await this.createEntry(tx, ticket, method, dto);
+      return { valid: true, allowed: true, alreadyChecked: false, reason: 'VALID', log, ticket };
+    }, { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted });
+  }
+
+  private async lockTicket(tx: Prisma.TransactionClient, id: string, festivalId: string) {
+    // All admission paths lock the same ticket before checking for an entry.
+    await tx.$queryRaw`SELECT id FROM "Ticket" WHERE id = ${id} AND "festivalId" = ${festivalId} FOR UPDATE`;
+    const ticket = await tx.ticket.findFirst({
+      where: { id, festivalId },
+      include: entranceTicketInclude,
+    });
+    return ticket;
+  }
+
+  private findEntry(tx: Prisma.TransactionClient, ticketId: string) {
+    return tx.entranceLog.findFirst({
+      where: { ticketId, action: EntranceAction.ENTRY },
+      orderBy: { createdAt: 'desc' },
+    });
+  }
+
+  private createEntry(
+    tx: Prisma.TransactionClient,
+    ticket: EntranceTicket,
+    method: EntranceMethod,
+    dto: EntranceMetadata,
+  ) {
+    return tx.entranceLog.create({
+      data: {
+        id: dto.operationId,
+        festivalId: ticket.festivalId,
+        ticketId: ticket.id,
+        userId: ticket.userId,
+        wristbandId: ticket.wristband?.id,
+        operatorId: dto.operatorId,
+        method,
+        action: EntranceAction.ENTRY,
+        gate: dto.gate,
+        device: dto.device,
+        createdAt: dto.scannedAt,
+      },
+      include: { ticket: true, user: true, wristband: true },
+    });
+  }
 
   async logs(
     festivalId:string
