@@ -1,3 +1,5 @@
+import { isEmail } from 'class-validator';
+import { sendRentalSummary } from './rental-mail';
 import {
   BadRequestException,
   Injectable,
@@ -218,6 +220,11 @@ export class InventoryService {
       );
     }
 
+    const email = typeof data.customerEmail === 'string' ? data.customerEmail.trim() : '';
+    if (!isEmail(email, { allow_utf8_local_part: false }) || /[<>,;\s]/.test(email)) {
+      throw new BadRequestException('Inserisci un indirizzo email valido.');
+    }
+
     const uniqueCodes = [
       ...new Set(data.assetCodes),
     ];
@@ -260,8 +267,7 @@ export class InventoryService {
                 data.customerName,
               customerCompany:
                 data.customerCompany,
-              customerEmail:
-                data.customerEmail,
+              customerEmail: email,
               customerPhone:
                 data.customerPhone,
               notes: data.notes,
@@ -320,6 +326,8 @@ export class InventoryService {
       },
     );
 
+    if (!rental) throw new NotFoundException('Noleggio non trovato');
+    const emailSent = await sendRentalSummary(rental, email);
     const rentedAssetCodes = rental?.items.map((item) => item.asset.assetCode).join(', ') || '—';
     const rentalNotification = [
       '🔔 <b>Nuovo noleggio registrato</b>',
@@ -333,7 +341,7 @@ export class InventoryService {
     ].filter(Boolean).join('\n');
     await this.telegram.notifyAdmins(rentalNotification);
 
-    return rental;
+    return { ...rental, emailSent };
   }
 
   async returnAsset(
