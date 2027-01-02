@@ -447,6 +447,8 @@ model PosTransactionItem {
 }
 
 enum InventoryAssetStatus {
+  CHECK_REQUIRED
+  BROKEN
   AVAILABLE
   RENTED
   MAINTENANCE

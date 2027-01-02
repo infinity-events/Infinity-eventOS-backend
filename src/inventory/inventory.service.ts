@@ -2,6 +2,7 @@ import { isEmail } from 'class-validator';
 import { sendRentalSummary } from './rental-mail';
 import {
   BadRequestException,
+  ConflictException,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
@@ -291,7 +292,7 @@ export class InventoryService {
 
           await tx.inventoryAsset.update({
             where: {
-              id: asset.id,
+              id: asset.id, status: InventoryAssetStatus.AVAILABLE,
             },
             data: {
               status:
@@ -344,6 +345,38 @@ export class InventoryService {
     return { ...rental, emailSent };
   }
 
+  async returnRental(id: string, operatorId: string) {
+    const returnedAt = new Date();
+    const result = await this.prisma.$transaction(async tx => {
+      const closed = await tx.rental.updateMany({
+        where: { id, status: RentalStatus.ACTIVE },
+        data: { status: RentalStatus.RETURNED, returnedAt },
+      });
+      if (!closed.count) throw new ConflictException('Noleggio non attivo');
+
+      const where = { rentalId: id, returnedAt: null };
+      const items = await tx.rentalItem.findMany({ where, select: { assetId: true } });
+      if (items.length) {
+        const released = await tx.inventoryAsset.updateMany({
+          where: { id: { in: items.map(item => item.assetId) }, status: 'RENTED' },
+          data: { status: 'AVAILABLE' },
+        });
+        if (released.count !== items.length) {
+          throw new ConflictException('Stato degli asset incoerente. Verifica il noleggio.');
+        }
+        await tx.rentalItem.updateMany({ where, data: { returnedAt } });
+        await tx.inventoryMovement.createMany({
+          data: items.map(({ assetId }) => ({
+            assetId, rentalId: id, operatorId, type: InventoryMovementType.RETURNED,
+            note: 'Restituzione noleggio',
+          })),
+        });
+      }
+      return { id, returned: items.length };
+    });
+    return result;
+  }
+
   async returnAsset(
     assetCode: string,
     operatorId?: string,
@@ -394,9 +427,15 @@ export class InventoryService {
 
     const returnedAsset = await this.prisma.$transaction(
       async tx => {
+        // Serialize individual and full returns on the same rental.
+        const active = await tx.rental.updateMany({
+          where: { id: activeItem.rentalId, status: RentalStatus.ACTIVE },
+          data: { returnedAt: null },
+        });
+        if (!active.count) throw new ConflictException('Noleggio già chiuso');
         await tx.rentalItem.update({
           where: {
-            id: activeItem.id,
+            id: activeItem.id, returnedAt: null,
           },
           data: {
             returnedAt: new Date(),
@@ -580,8 +619,7 @@ export class InventoryService {
 
       this.prisma.inventoryAsset.count({
         where: {
-          status:
-            InventoryAssetStatus.MAINTENANCE,
+          status: { in: ['CHECK_REQUIRED', 'MAINTENANCE', 'BROKEN'] },
         },
       }),
 
@@ -652,6 +690,7 @@ export class InventoryService {
     name?: string;
     description?: string;
     category?: string;
+    status?: string;
     serialNumber?: string;
   },
 ) {
@@ -663,9 +702,16 @@ export class InventoryService {
     throw new NotFoundException("Asset non trovato.");
   }
 
+  const allowed: InventoryAssetStatus[] = ['AVAILABLE', 'CHECK_REQUIRED', 'MAINTENANCE', 'BROKEN'];
+  const status = allowed.find(value => value === data.status);
+  if (data.status !== undefined && (!status || !allowed.includes(asset.status))) {
+    throw new BadRequestException('Cambio di stato non consentito per questo asset.');
+  }
+
   return this.prisma.inventoryAsset.update({
-    where: { assetCode },
+    where: { assetCode, status: asset.status },
     data: {
+      status,
       name: data.name?.trim(),
       description: data.description?.trim() || null,
       category: data.category?.trim() || null,

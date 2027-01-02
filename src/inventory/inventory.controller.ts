@@ -113,6 +113,11 @@ export class InventoryController {
   // RETURN
   // ============================================================
 
+  @Post('rentals/:id/return')
+  returnRental(@Param('id') id: string, @Req() req: any) {
+    return this.inventoryService.returnRental(id, req.user.id);
+  }
+
   @Post(
     'assets/:assetCode/return',
   )
@@ -157,6 +162,7 @@ export class InventoryController {
         name?: string;
         description?: string;
         category?: string;
+        status?: string;
         serialNumber?: string;
       },
     ) {
