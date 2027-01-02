@@ -13,8 +13,10 @@ export async function sendRentalSummary(rental: {
 }, email: string) {
   try {
     const key = process.env.RESEND_API_KEY;
-    const from = process.env.RESEND_FROM_EMAIL;
-    if (!key || !from) throw new Error('Configurazione Resend incompleta');
+    const from =
+      process.env.RESEND_RENTAL_FROM_EMAIL?.trim() ||
+      'Infinity EventOS | Noleggi <noleggi@infinityeventos.dpdns.org>';
+    if (!key) throw new Error('Configurazione Resend incompleta');
     const name = rental.customerName.replace(/[\r\n]+/g, ' ').trim();
     const due = rental.expectedReturnAt
       ? rental.expectedReturnAt.toLocaleString('it-IT', {
